@@ -63,16 +63,16 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NetServiceBrow
         let st = Stream(s, target: delay)
         st.onEnd = { [weak self, weak st] p in
             guard let self, let st, self.stream === st else { return }
-            self.stream = nil; self.unlinkVolume(); self.icon()
+            self.stream = nil; self.unwatchRate(); self.unlinkVolume(); self.icon()
             if let p { self.problem = p; self.item.button?.performClick(nil) }
         }
         stream = st
-        st.start(); linkVolume(s); icon()
+        st.start(); linkVolume(s); watchRate(s); icon()
     }
     @objc func off() {
         guard let s = stream else { return }
         stream = nil
-        s.stop(); unlinkVolume(); icon()
+        unwatchRate(); s.stop(); unlinkVolume(); icon()
     }
     @objc func toggle() {
         if stream != nil { return off() }
@@ -82,6 +82,26 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NetServiceBrow
     func outputChanged() {
         guard let s = stream?.speaker, defaultOutput() != volumeDevice || volumeDevice == 0 else { return }
         on(s)
+    }
+
+    /// Another app changed the output's sample rate: the speaker was told the old one, so start again.
+    var rateDevice = AudioObjectID(0), rateBlock: AudioObjectPropertyListenerBlock?
+    func watchRate(_ s: Speaker) {
+        unwatchRate()
+        let dev = defaultOutput(), rateAddress = address(kAudioDevicePropertyNominalSampleRate)
+        let before = read(dev, rateAddress, 0.0)
+        let b: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            guard let self, self.stream?.speaker == s, let now = read(dev, rateAddress, 0.0), now != before else { return }
+            log("sample rate is now \(Int(now)) Hz, starting again")
+            self.on(s)
+        }
+        var a = rateAddress
+        rateDevice = dev; rateBlock = b
+        AudioObjectAddPropertyListenerBlock(dev, &a, .main, b)
+    }
+    func unwatchRate() {
+        if let b = rateBlock { var a = address(kAudioDevicePropertyNominalSampleRate); AudioObjectRemovePropertyListenerBlock(rateDevice, &a, .main, b) }
+        rateBlock = nil
     }
 
     // soundthrow://toggle, on, off: for Alfred, Raycast, Shortcuts, Stream Deck and scripts.
@@ -99,7 +119,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NetServiceBrow
 
     // MARK: volume keys. The Mac's volume shows the speaker's while the sound is there, and comes back after.
     var volumeDevice = AudioObjectID(0), oldVolume: Float32?, sentVolume = -1
-    var volumeBlock: AudioObjectPropertyListenerBlock?
+    var volumeBlock: AudioObjectPropertyListenerBlock?, muteBlock: AudioObjectPropertyListenerBlock?
+    var oldMute: Bool?, sentMute = false
     let volumeQueue = DispatchQueue(label: "soundthrow.volume")
 
     func linkVolume(_ s: Speaker) {
@@ -107,11 +128,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NetServiceBrow
         let dev = volumeDevice
         guard let old = macVolume(dev) else { return log("this output has no volume control: use the speaker's own") }
         volumeQueue.async {
-            var found: Int?
+            var found: Int?, speakerMuted = false
             for _ in 0..<5 where found == nil {   // the first call can fail while macOS asks for network access
-                found = field(ask(s, "getPlayerStatus"), "vol").flatMap(Int.init)
+                let st = ask(s, "getPlayerStatus")
+                found = field(st, "vol").flatMap(Int.init); speakerMuted = field(st, "mute") == "1"
                 if found == nil { sleep(2) }
             }
+            let wasMuted = speakerMuted
             guard let v = found else { return log("the speaker's volume is unknown: volume keys not linked") }
             DispatchQueue.main.async { [self] in
                 guard stream?.speaker == s, volumeDevice == dev, volumeBlock == nil else { return }
@@ -122,8 +145,21 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NetServiceBrow
                 volumeBlock = b
                 var a = volumeAddress
                 AudioObjectAddPropertyListenerBlock(dev, &a, .main, b)
+                if let m = macMuted(dev) {
+                    oldMute = m; sentMute = wasMuted
+                    setMacMuted(dev, wasMuted)
+                    let mb: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.muteMoved(s) }
+                    muteBlock = mb
+                    var ma = muteAddress
+                    AudioObjectAddPropertyListenerBlock(dev, &ma, .main, mb)
+                }
             }
         }
+    }
+    func muteMoved(_ s: Speaker) {
+        guard stream != nil, let m = macMuted(volumeDevice), m != sentMute else { return }
+        sentMute = m
+        volumeQueue.async { ask(s, "setPlayerCmd:mute:\(m ? 1 : 0)") }
     }
     func volumeMoved(_ s: Speaker) {
         guard stream != nil, let m = macVolume(volumeDevice) else { return }
@@ -138,8 +174,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NetServiceBrow
     }
     func unlinkVolume() {
         if let b = volumeBlock { var a = volumeAddress; AudioObjectRemovePropertyListenerBlock(volumeDevice, &a, .main, b) }
+        if let b = muteBlock { var a = muteAddress; AudioObjectRemovePropertyListenerBlock(volumeDevice, &a, .main, b) }
         if let o = oldVolume { setMacVolume(volumeDevice, o) }
-        volumeBlock = nil; oldVolume = nil; volumeDevice = 0; sentVolume = -1
+        if let o = oldMute { setMacMuted(volumeDevice, o) }
+        muteBlock = nil; oldMute = nil; volumeBlock = nil; oldVolume = nil; volumeDevice = 0; sentVolume = -1
     }
 
     // MARK: finding speakers

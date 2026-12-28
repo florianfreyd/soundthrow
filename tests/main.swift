@@ -25,10 +25,12 @@ expect(cuts.isEmpty, "normal jitter is left alone")
 if k.add(2.0) != nil { cuts.append(1) }
 for _ in 0..<5 { if let c = k.add(0.3) { cuts.append(c) } }
 expect(cuts.isEmpty, "one odd reading is ignored")
-for _ in 0..<6 where cuts.isEmpty { if let c = k.add(0.6) { cuts.append(c) } }
-expect(cuts.count == 1 && cuts[0] > 0, "slow drift up is cut")
+for _ in 0..<9 { if let c = k.add(0.6) { cuts.append(c) } }
+expect(cuts.isEmpty && abs(k.target - 0.6) < 1e-9, "after a dropout the longer lag is kept, with no second cut")
+for _ in 0..<9 { if let c = k.add(1.4) { cuts.append(c); break } }
+expect(cuts.count == 1 && abs(cuts[0] - 0.6) < 1e-9, "a lag that grows too long is cut")
 cuts = []
-for _ in 0..<8 { if let c = k.add(0.05) { cuts.append(c) } }
+for _ in 0..<8 { if let c = k.add(0.05) { cuts.append(c); break } }
 expect(cuts.first.map { $0 < 0 } == true, "slow drift down is filled")
 
 expect(field(#"{"vol":"45","status":"play"}"#, "vol") == "45", "speaker answer is read")
