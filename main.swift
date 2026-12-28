@@ -29,9 +29,31 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NetServiceBrow
     func applicationWillTerminate(_ n: Notification) { off() }
 
     // MARK: on and off
+    /// The speaker the user picked in the menu. Never one that was only found: anything on the network can use any name.
     var last: Speaker? {
-        guard let n = prefs.string(forKey: "speaker"), let ip = prefs.string(forKey: "ip") else { return speakers.first }
-        return speakers.first { $0.name == n } ?? Speaker(name: n, ip: ip)
+        guard let n = prefs.string(forKey: "speaker"), let ip = prefs.string(forKey: "ip"), let pin = pins[n] else { return nil }
+        return Speaker(name: n, ip: speakers.first { $0.name == n }?.ip ?? ip, pin: pin)
+    }
+    var pins: [String: String] { prefs.dictionary(forKey: "pins") as? [String: String] ?? [:] }
+
+    /// A pick in the menu: remember the speaker's key, and ask when it is not the one from last time.
+    func trust(_ s: Speaker) {
+        DispatchQueue.global().async {
+            let pin = fetchPin(s.ip)
+            DispatchQueue.main.async { [self] in
+                guard let pin else { problem = "\(s.name) did not answer."; item.button?.performClick(nil); return }
+                if let old = pins[s.name], old != pin {
+                    let a = NSAlert()
+                    a.messageText = "Is this really \(s.name)?"
+                    a.informativeText = "It shows a different key than last time. That can happen after an update or a reset of the speaker. If you did neither, another device may be using its name."
+                    a.addButton(withTitle: "Cancel"); a.addButton(withTitle: "Use It")
+                    NSApp.activate(ignoringOtherApps: true)
+                    guard a.runModal() == .alertSecondButtonReturn else { return }
+                }
+                prefs.set(pins.merging([s.name: pin]) { $1 }, forKey: "pins")
+                on(Speaker(name: s.name, ip: s.ip, pin: pin))
+            }
+        }
     }
 
     func on(_ s: Speaker) {
@@ -54,7 +76,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NetServiceBrow
     }
     @objc func toggle() {
         if stream != nil { return off() }
-        if let s = last { on(s) } else { problem = "No speaker found yet."; item.button?.performClick(nil) }
+        if let s = last { on(s) } else { problem = "Pick your speaker here first."; item.button?.performClick(nil) }
     }
     /// Headphones in, screen off: follow the new output without the user doing anything.
     func outputChanged() {
@@ -63,6 +85,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NetServiceBrow
     }
 
     // soundthrow://toggle, on, off: for Alfred, Raycast, Shortcuts, Stream Deck and scripts.
+    // A link can only reach the speaker the user picked before; it cannot name another one.
     func application(_ a: NSApplication, open urls: [URL]) {
         for u in urls {
             switch u.host {
@@ -86,7 +109,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NetServiceBrow
         volumeQueue.async {
             var found: Int?
             for _ in 0..<5 where found == nil {   // the first call can fail while macOS asks for network access
-                found = field(ask(s.ip, "getPlayerStatus"), "vol").flatMap(Int.init)
+                found = field(ask(s, "getPlayerStatus"), "vol").flatMap(Int.init)
                 if found == nil { sleep(2) }
             }
             guard let v = found else { return log("the speaker's volume is unknown: volume keys not linked") }
@@ -110,7 +133,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NetServiceBrow
         volumeQueue.async { [weak self] in
             // Holding the key queues many steps; only the newest one is worth sending.
             guard DispatchQueue.main.sync(execute: { self?.sentVolume == v && self?.stream != nil }) else { return }
-            ask(s.ip, "setPlayerCmd:vol:\(v)")
+            ask(s, "setPlayerCmd:vol:\(v)")
         }
     }
     func unlinkVolume() {
@@ -173,7 +196,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate, NetServiceBrow
     }
     @objc func pick(_ i: NSMenuItem) {
         guard let n = i.representedObject as? String, let s = speakers.first(where: { $0.name == n }) else { return }
-        if stream?.speaker != s { on(s) }
+        if stream?.speaker.name != s.name || stream?.speaker.ip != s.ip { trust(s) }
     }
     @objc func setDelay(_ i: NSMenuItem) {
         prefs.set(i.representedObject as? Double, forKey: "delay")

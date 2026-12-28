@@ -11,14 +11,33 @@ let logFile: FileHandle? = {
 }()
 func log(_ s: String) { logFile?.write("\(Date()) \(s)\n".data(using: .utf8)!) }
 
-struct Speaker: Equatable { var name: String; var ip: String }
+struct Speaker: Equatable { var name: String; var ip: String; var pin = "" }
 
-/// One command to a LinkPlay speaker. curl, because these speakers sign their own certificate.
-@discardableResult func ask(_ ip: String, _ cmd: String) -> String {
+/// One command to a LinkPlay speaker. These speakers sign their own certificate, so no authority can vouch for it (-k).
+/// Instead the key must be the one seen when the user picked this speaker; curl refuses any other.
+@discardableResult func ask(_ s: Speaker, _ cmd: String) -> String {
+    guard s.pin.hasPrefix("sha256//") else { return "" }
+    return run("/usr/bin/curl", ["-sk", "-m", "4", "--pinnedpubkey", s.pin, "https://\(s.ip)/httpapi.asp?command=\(cmd)"])
+}
+
+/// The fingerprint of the key a speaker shows, in curl's format. nil when it does not answer.
+func fetchPin(_ ip: String) -> String? {
+    let script = """
+    set -o pipefail
+    /usr/bin/perl -e 'alarm 5; exec @ARGV' /usr/bin/openssl s_client -connect "$1:443" </dev/null 2>/dev/null | /usr/bin/openssl x509 -pubkey -noout \
+      | /usr/bin/openssl pkey -pubin -outform der | /usr/bin/openssl dgst -sha256 -binary | /usr/bin/base64
+    """
+    let h = run("/bin/bash", ["-c", script, "pin", ip]).trimmingCharacters(in: .whitespacesAndNewlines)
+    // The second value is the fingerprint of nothing at all.
+    return h.count == 44 && h != "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=" ? "sha256//" + h : nil
+}
+
+func run(_ tool: String, _ args: [String]) -> String {
     let p = Process(), out = Pipe()
-    p.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
-    p.arguments = ["-sk", "-m", "4", "https://\(ip)/httpapi.asp?command=\(cmd)"]
+    p.executableURL = URL(fileURLWithPath: tool)
+    p.arguments = args
     p.standardOutput = out
+    p.standardError = FileHandle.nullDevice
     do { try p.run() } catch { return "" }
     let d = out.fileHandleForReading.readDataToEndOfFile()
     p.waitUntilExit()
@@ -141,7 +160,7 @@ final class Stream {
     private func play(_ port: UInt16) {
         let url = "http://\(localIP(towards: speaker.ip)):\(port)\(path)"
         control.async { [self] in
-            let r = ask(speaker.ip, "setPlayerCmd:play:\(url)")
+            let r = ask(speaker, "setPlayerCmd:play:\(url)")
             log("play: \(r)")
             q.async { [self] in
                 if r != "OK" { return end("\(speaker.name) did not answer.") }
@@ -198,7 +217,7 @@ final class Stream {
             ticks += 1
             if self.keeper.started, ticks % 12 != 0 { return }   // every 0.4 s at first, then every 5 s
             guard Date() > slowUntil else { return }
-            let st = ask(self.speaker.ip, "getPlayerStatus")
+            let st = ask(self.speaker, "getPlayerStatus")
             guard field(st, "status") == "play", let ms = field(st, "curpos").flatMap(Double.init), ms > 1000 else { return }
             self.q.async {
                 guard self.sent > 0 else { return }
@@ -222,7 +241,7 @@ final class Stream {
         if let p = proc { AudioDeviceStop(agg, p); AudioDeviceDestroyIOProcID(agg, p) }
         if agg != 0 { AudioHardwareDestroyAggregateDevice(agg) }
         if tap != 0 { AudioHardwareDestroyProcessTap(tap) }
-        if tellSpeaker { ask(speaker.ip, "setPlayerCmd:stop") }
+        if tellSpeaker { ask(speaker, "setPlayerCmd:stop") }
         conn?.cancel(); listener?.cancel()
         log("ended" + (problem.map { ": " + $0 } ?? ""))
         DispatchQueue.main.async { self.onEnd?(problem) }
