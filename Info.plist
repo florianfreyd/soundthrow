@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>io.github.florianfreyd.soundthrow</string>
+<key>CFBundleName</key><string>SoundThrow</string>
+<key>CFBundleExecutable</key><string>SoundThrow</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>1.0.0</string>
+<key>LSMinimumSystemVersion</key><string>14.4</string>
+<key>LSUIElement</key><true/>
+<key>NSAudioCaptureUsageDescription</key><string>SoundThrow sends this Mac's sound to the speaker you pick.</string>
+<key>NSLocalNetworkUsageDescription</key><string>SoundThrow finds and talks to your speaker on your own network.</string>
+<key>NSBonjourServices</key><array><string>_linkplay._tcp</string></array>
+<key>CFBundleURLTypes</key><array><dict>
+<key>CFBundleURLName</key><string>SoundThrow</string>
+<key>CFBundleURLSchemes</key><array><string>soundthrow</string></array>
+</dict></array>
+</dict></plist>
