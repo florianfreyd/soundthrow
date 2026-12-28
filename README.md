@@ -37,7 +37,8 @@ Table 1: Other ways to switch
 - If the sound cuts out, choose a longer delay in the menu.
 - Video runs slightly ahead of the sound.
 - For Spotify, use Spotify Connect: the speaker then plays without your Mac.
-- The stream is unencrypted on your own network. Only the speaker you picked can open it.
+- The stream is unencrypted on your own network. The app sends it only to a speaker you picked in the menu, and warns you if that speaker's key changes.
+- Links such as `soundthrow://on` can start the sound on that speaker. Your browser asks before a website can open one.
 - Tested on a WiiM Ultra. Other WiiM and LinkPlay speakers use the same commands and may work. [Tell me](https://github.com/florianfreyd/soundthrow/issues) how yours does.
 
 ## How it works
