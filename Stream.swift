@@ -24,7 +24,7 @@ struct Speaker: Equatable { var name: String; var ip: String; var pin = "" }
 func fetchPin(_ ip: String) -> String? {
     let script = """
     set -o pipefail
-    /usr/bin/openssl s_client -connect "$1:443" </dev/null 2>/dev/null | /usr/bin/openssl x509 -pubkey -noout \
+    /usr/bin/perl -e 'alarm 5; exec @ARGV' /usr/bin/openssl s_client -connect "$1:443" </dev/null 2>/dev/null | /usr/bin/openssl x509 -pubkey -noout \
       | /usr/bin/openssl pkey -pubin -outform der | /usr/bin/openssl dgst -sha256 -binary | /usr/bin/base64
     """
     let h = run("/bin/bash", ["-c", script, "pin", ip]).trimmingCharacters(in: .whitespacesAndNewlines)
