@@ -3,9 +3,9 @@
 Send everything your Mac plays to a WiiM speaker over Wi-Fi, with one click. WiiM streamers such as the Ultra have no AirPlay. This gives your Mac a button for them.
 
 - **Any sound:** YouTube, SoundCloud, Bandcamp, games, DJ software.
-- **Lossless:** uncompressed 24-bit, at your Mac's own sample rate.
+- **Uncompressed:** 24-bit sound at your Mac's own sample rate. macOS re-times it slightly on the way, which removes a little above 20 kHz, so it is not bit-perfect.
 - **Short delay:** about 0.3 s of buffer, or 0.1 s if your Wi-Fi is good. The speaker adds a little of its own.
-- **Your volume keys work:** they move the speaker's volume while the sound is there.
+- **Your volume and mute keys work:** they control the speaker while the sound is there.
 - **No audio driver, no account, no cloud.**
 
 ## Install
@@ -46,7 +46,7 @@ Table 1: Other ways to switch
 1. A Core Audio process tap copies the Mac's sound and mutes the Mac's own output.
 2. The app serves it as a WAV file that never ends, over HTTP.
 3. It asks the speaker to play that address, like an internet radio station.
-4. The speaker stores about 1.5 s before it starts. The app skips most of that once, which leaves the short delay. It then checks every 5 s and corrects the drift between the two clocks.
+4. The speaker stores about 1.5 s before it starts. The app skips most of that once, which leaves the short delay. It then checks every 5 s. If the speaker ever runs dry, it keeps a slightly longer delay, so "Lowest" settles at what your Wi-Fi can handle.
 
 The log is in `~/Library/Logs/SoundThrow.log`. To change the code, edit the Swift files and run `./test.sh` and `./install.sh`.
 

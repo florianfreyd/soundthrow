@@ -29,11 +29,13 @@ func wavHeader(rate: Double) -> Data {
 }
 
 /// Keeps the speaker's buffer near the target. The two clocks are not synced, so the lag drifts over hours.
+/// When the speaker runs dry its lag jumps up. Cutting it back would only cause the next cut, so the longer lag stays.
 struct LagKeeper {
-    let target: Double
+    private(set) var target: Double
+    let most: Double
     var recent: [Double] = []
     var started = false
-    init(target: Double) { self.target = target }
+    init(target: Double) { self.target = target; most = target + 0.7 }
 
     /// Seconds to skip (positive) or to fill with silence (negative); nil means leave it alone.
     mutating func add(_ lag: Double) -> Double? {
@@ -42,8 +44,11 @@ struct LagKeeper {
         let median = recent.sorted()[2]
         recent.removeFirst()
         let off = median - target
-        if off > (started ? 0.25 : 0.02) || (started && off < -0.2) { started = true; recent = []; return off }
-        started = true
+        defer { started = true }
+        if !started { recent = []; return off > 0.02 ? off : nil }
+        if median > most { recent = []; target = most - 0.2; return median - target }
+        if off > 0.12 { target = median }
+        if off < -0.2 { recent = []; return off }
         return nil
     }
 }

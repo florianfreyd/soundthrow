@@ -71,6 +71,12 @@ func deviceUID(_ d: AudioObjectID) -> String? {
 }
 let volumeAddress = address(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioObjectPropertyScopeOutput)
 func macVolume(_ d: AudioObjectID) -> Float32? { read(d, volumeAddress, Float32(0)) }
+let muteAddress = address(kAudioDevicePropertyMute, kAudioObjectPropertyScopeOutput)
+func macMuted(_ d: AudioObjectID) -> Bool? { read(d, muteAddress, UInt32(0)).map { $0 != 0 } }
+func setMacMuted(_ d: AudioObjectID, _ on: Bool) {
+    var a = muteAddress, x: UInt32 = on ? 1 : 0
+    AudioObjectSetPropertyData(d, &a, 0, nil, 4, &x)
+}
 func setMacVolume(_ d: AudioObjectID, _ v: Float32) {
     var a = volumeAddress, x = max(0, min(1, v))
     AudioObjectSetPropertyData(d, &a, 0, nil, 4, &x)
@@ -89,11 +95,12 @@ final class Stream {
     private var conn: NWConnection?
     private var sent = 0, pending = 0, skip = 0, dropped = 0, peak: Float = 0
     private var ended = false
+    private let firstTarget: Double
     private var keeper: LagKeeper
     private var timer: DispatchSourceTimer?
     private(set) var heardSound = false
 
-    init(_ s: Speaker, target: Double) { speaker = s; keeper = LagKeeper(target: target) }
+    init(_ s: Speaker, target: Double) { speaker = s; firstTarget = target; keeper = LagKeeper(target: target) }
     private var bytesPerSec: Double { rate * 6 }
 
     func start() {
@@ -203,7 +210,7 @@ final class Stream {
         conn = nil
         log("speaker closed the stream after \(sent) bytes")
         // A WAV holds 4 GB, about 4 hours. After that, start a new one.
-        if sent > 4_000_000_000, let p = listener?.port { keeper = LagKeeper(target: keeper.target); sent = 0; return play(p.rawValue) }
+        if sent > 4_000_000_000, let p = listener?.port { keeper = LagKeeper(target: firstTarget); sent = 0; return play(p.rawValue) }
         // Otherwise another source took over: give the Mac its sound back.
         q.asyncAfter(deadline: .now() + 3) { [weak self] in if let s = self, s.conn == nil { s.end(nil) } }
     }
@@ -222,7 +229,7 @@ final class Stream {
             self.q.async {
                 guard self.sent > 0 else { return }
                 let lag = Double(self.sent) / self.bytesPerSec - ms / 1000
-                if ticks % 60 == 0 { log(String(format: "lag %.2f s, played %.0f s, dropped %d, peak %.2f", lag, ms / 1000, self.dropped, self.peak)); self.peak = 0 }
+                if ticks % 60 == 0 { log(String(format: "lag %.2f s (keeping %.2f), played %.0f s, dropped %d, peak %.2f", lag, self.keeper.target, ms / 1000, self.dropped, self.peak)); self.peak = 0 }
                 guard lag > -1, lag < 10, let off = self.keeper.add(lag) else { return }
                 log(String(format: "lag %.2f s, correcting by %.2f s", lag, off))
                 let bytes = Int(abs(off) * self.rate) * 6
